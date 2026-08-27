@@ -80,8 +80,11 @@ struct Context {
 };
 
 Context& ctx() {
-  static Context c;
-  return c;
+  // Leaked on purpose. ~Context calls vx_device_release, which finalizes
+  // SimPlatform; that singleton is constructed later (first Processor) and
+  // would already be destroyed if this Context were a function-local static.
+  static Context* c = new Context;
+  return *c;
 }
 
 hipError_t ensure_ready() {

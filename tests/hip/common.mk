@@ -84,6 +84,10 @@ endif
 
 CONFIG_STAMP = config.stamp
 
+# Project Makefiles declare `common.h:` before including this file, which
+# would otherwise become the default goal and skip the real build.
+.DEFAULT_GOAL := all
+
 all: $(PROJECT) kernel.vxbin kernel.dump
 
 $(CONFIG_STAMP): FORCE

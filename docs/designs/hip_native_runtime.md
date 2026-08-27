@@ -30,3 +30,7 @@ upper-layer translator, same role POCL plays for OpenCL.
 
 In-tree HIP operators on this path: `vecadd`, `sgemm`, `histogram`,
 `atomicreduce`.
+
+The HIP context is process-lifetime. Tearing the device down from a
+function-local static destructor races SimX's `SimPlatform` singleton
+(constructed later, destroyed first).
