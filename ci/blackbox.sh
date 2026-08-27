@@ -110,6 +110,8 @@ set_app_path() {
         APP_PATH="$ROOT_DIR/tests/mpi/$APP"
     elif [ -d "$ROOT_DIR/tests/opencl/$APP" ]; then
         APP_PATH="$ROOT_DIR/tests/opencl/$APP"
+    elif [ -d "$ROOT_DIR/tests/hip_native/$APP" ]; then
+        APP_PATH="$ROOT_DIR/tests/hip_native/$APP"
     elif [ -d "$ROOT_DIR/tests/hip/$APP" ]; then
         APP_PATH="$ROOT_DIR/tests/hip/$APP"
     else

@@ -42,6 +42,14 @@ You can execute the default opncl suite by running the following commands at the
     $ make -C tests/opencl run-simx
     $ make -C tests/opencl run-rtlsim
 
+Native HIP (`libhip_vortex`, not chipStar) lives under `tests/hip_native/`:
+
+    $ make -C tests/hip_native run-simx
+    $ ./ci/blackbox.sh --driver=simx --app=hip_vecadd
+    $ CONFIGS="-DVX_CFG_EXT_TCU_ENABLE" ./ci/blackbox.sh --driver=simx --app=hip_gemm_tcu --args="-m16 -n16 -k16"
+
+ChipStar HIP remains `tests/hip/` and `./ci/regression.sh --test hip`.
+
 ## Creating Your Own Regression Test
 
 Inside `tests/regression` you will find a series of folders which are named based on what they test.

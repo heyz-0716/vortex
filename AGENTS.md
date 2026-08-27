@@ -74,6 +74,7 @@ See [docs/bug_fixes.md](docs/bug_fixes.md) for the full rationale and examples. 
 See [docs/testing.md](docs/testing.md) and [docs/debugging.md](docs/debugging.md) for recipes. The rules:
 
 - **All test commands run from `build/`.** The generated `ci/` scripts assume it.
+- **Native HIP is `tests/hip_native`, not `tests/hip`.** `tests/hip/` is chipStar → SPIR-V → POCL and cannot issue TCU opcodes. Native HIP hosts link `libhip_vortex` and device kernels are ordinary `.vxbin` files. `hip_gemm_tcu` needs `-DVX_CFG_EXT_TCU_ENABLE` (rtlsim also `-DVX_CFG_TCU_TYPE_DPI`). See [docs/proposals/hip_native_qwen_tcu_proposal.md](docs/proposals/hip_native_qwen_tcu_proposal.md).
 - **`CONFIGS` must match on both sides.** `blackbox.sh` only rebuilds the driver. If your test was compiled with `-DVX_CFG_NUM_THREADS=4`, blackbox can't fix that — rebuild the app first:
   ```bash
   make -C tests/regression/<app> clean
