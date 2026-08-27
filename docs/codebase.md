@@ -50,6 +50,7 @@ The directory/file layout of the Vortex codebase is as follows:
     - `gem5`: driver backend for gem5 full-system integration
   - `common`: vortex-internal shared layer (on-wire ABI structs, host-side
     hardware models, shared helpers) — never installed
+  - `hip`: native HIP runtime (`libhip_vortex.so`) mapping HIP onto `vortex2.h`
   - `gfx`: graphics fixed-function software emitters
 - `sim`: simulators
   - `simx`: cycle-approximate C++ simulator
@@ -65,7 +66,7 @@ The directory/file layout of the Vortex codebase is as follows:
   - `unittest`: host-side unit tests
   - `opencl`: OpenCL benchmarks and tests
   - `vulkan`: Vulkan tests (via the mesa-vortex driver)
-  - `hip`: HIP tests (via chipStar)
+  - `hip`: HIP tests (native `libhip_vortex`; chipStar SPIR-V path is optional)
   - `graphics`: graphics pipeline tests
   - `raytracing`: ray-tracing unit tests
   - `runtime`: driver API tests
