@@ -44,13 +44,13 @@ lowering, the runtime) is external, installed by CI into `$TOOLDIR`.
 | [`ci/chipstar_install.sh.in`](../../ci/chipstar_install.sh.in) | Producer: clones `vortexgpgpu/chipStar @ vortex_3.x`, builds with `-DCHIP_TARGET_POINTER_WIDTHS="32;64"` against `$TOOLDIR/llvm-vortex` + `$TOOLDIR/pocl`, installs hipcc, `libCHIP.so`, and `hipspv-spirv{32,64}.bc`. |
 | [`ci/toolchain_install.sh.in`](../../ci/toolchain_install.sh.in) | `chipstar()` + `pocl()` fetch prebuilt tarballs; both in the default `--all` set. |
 | [`ci/toolchain_prebuilt.sh.in`](../../ci/toolchain_prebuilt.sh.in) | `chipstar()` packages `$TOOLDIR/chipstar` into a tarball. |
-| [`tests/hip/common.mk`](../../tests/hip/common.mk) | The real build/run engine: chipStar hipcc → SPIR-V, POCL JITs to Vortex, runs on simx/rtlsim/opae/xrt. Passes `--offload-pointer-width=$(XLEN)` and `POCL_VORTEX_XLEN=$(XLEN)`. |
-| [`tests/hip/{vecadd,sgemm}/`](../../tests/hip/) | Two real HIP tests (`__global__` kernels, `hipMalloc`/`hipMemcpy`/`<<<>>>`/`hipDeviceSynchronize`). |
+| [`tests/hip/common.mk`](../../tests/hip/common.mk) | Build/run engine for in-tree HIP operators via [`libhip_vortex`](hip_native_runtime.md) (device clang → `.vxbin`, host `g++` + `libhip_vortex.so`). |
+| [`tests/hip/{vecadd,sgemm,histogram,atomicreduce}/`](../../tests/hip/) | In-tree HIP operators. Host HIP API + `__global__` kernels. Built and run through the native [`libhip_vortex`](hip_native_runtime.md) path (`hipMalloc` → `vx_buffer_create`). |
 | [`ci/testcases/hip.yaml`](../../ci/testcases/hip.yaml) | The `hip` catalog category — `make -C tests/hip run-{simx,rtlsim,opae,xrt}` per driver. Run via `./ci/regression.sh --test hip` (or as part of `--all`). |
 
-There is **no in-tree HIP runtime shim** — the references to chipStar/hipcc
-in `sw/runtime/{device.cpp,vortex2.h,vortex-kernel.pc.in}` are comments
-naming downstream consumers, not code.
+`sw/runtime` still has no HIP symbols — chipStar comments there name a
+consumer, not an implementation. The native HIP translator lives in
+[`sw/hip/`](../../sw/hip/) (`libhip_vortex`).
 
 ---
 
@@ -97,9 +97,10 @@ smoke is "mixed" (~36% passing, catalogued in the fork's
 2. **MLIR research middleware** (`hip_support_proposal`): an out-of-tree
    `vortex_mlir` dialect, `vortex-opt`, and GPUToVortex/VortexToLLVM
    lowerings — zero code exists.
-3. **Native `libhip_vortex` runtime** (`hip_support_proposal` Phase 1):
-   direct `hipMalloc → vx_mem_alloc` on the Vortex runtime, removing the
-   POCL JIT layer — only a stub exists externally.
+3. **Clang HIP offload / WMMA HIP headers** — `libhip_vortex` landed
+   for the four in-tree operators ([`hip_native_runtime.md`](hip_native_runtime.md)).
+   Remaining: a Clang HIP offload driver so `<<<>>>` does not need
+   `hip_split.py`, and `nvcuda::wmma`-style headers for TCU/TMA.
 4. **chipStar conformance long-tail** (rv32): subgroups, FP64 atomics,
    image support, and `sizeof(size_t)==8` device assumptions — catalogued,
    not fixed. POD-arg width drift (host `size_t`=8 vs device=4 on rv32) is
@@ -119,7 +120,8 @@ the proposal's `CHIP_ENABLE_TARGET_POINTER_WIDTHS` was renamed to
 This design consolidates and supersedes `chipstar_on_vortex_proposal.md`
 (rv64 validation — done) and `chipstar_opencl_32bit_proposal.md` (rv32
 enablement — done), now removed from `docs/proposals/`.
-`hip_support_proposal.md` (the bespoke toolchain / `libhip_vortex` / MLIR
+`hip_support_proposal.md` (the bespoke `HIPVortex` Clang driver / MLIR
 direction) is **retained** in `docs/proposals/` as the unimplemented
-forward roadmap (§5 items 1–3). The POCL layer this path depends on is
-described by the retained PoCL proposals.
+compiler roadmap. Native `libhip_vortex` for the in-tree operators is
+[`hip_native_runtime.md`](hip_native_runtime.md). The POCL layer the
+chipStar path depends on is described by the retained PoCL proposals.

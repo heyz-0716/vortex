@@ -94,6 +94,7 @@ See [docs/testing.md](docs/testing.md) and [docs/debugging.md](docs/debugging.md
 ```bash
 ./ci/blackbox.sh --driver=simx --app=demo
 ./ci/blackbox.sh --driver=simx --app=sgemm --args="-n10"
+make -C tests/hip run-simx   # native libhip_vortex; vecadd+sgemm. histogram/atomicreduce need CONFIGS="-DVX_CFG_EXT_A_ENABLE"
 ```
 
 ### Regression suites

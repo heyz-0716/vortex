@@ -65,6 +65,7 @@ Detailed architectural specifications for Vortex subsystems live under
 - **Software stacks**
   - [Vulkan Support (vortexpipe)](designs/vortexpipe_architecture.md)
   - [HIP Support (chipStar)](designs/hip_on_vortex_chipstar.md)
+  - [HIP Native Runtime](designs/hip_native_runtime.md)
 - **Simulation and CI**
   - [SimX Simulator Architecture](designs/simx_simulator_architecture.md)
   - [gem5 Integration](designs/vortex_gem5_integration.md)

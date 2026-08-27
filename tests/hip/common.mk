@@ -1,167 +1,160 @@
-# Shared build rules for tests/hip/*: build the host binary via chipStar's
-# hipcc (HIP -> SPIR-V), build the Vortex runtime driver, then run under
-# POCL/chipStar which JIT-compiles the SPIR-V to Vortex.
-#
-# chipStar HIP is currently rv64-only: hipcc emits Physical64 SPIR-V
-# unconditionally, and POCL refuses Physical64 on a 32-bit Vortex device.
-# The skip is enforced at the regression-script level (ci/regression.sh).
+ROOT_DIR := $(realpath ../../..)
+include $(ROOT_DIR)/config.mk
 
-CHIPSTAR_PATH ?= $(TOOLDIR)/chipstar
-POCL_PATH     ?= $(TOOLDIR)/pocl
-HIPCC         ?= $(CHIPSTAR_PATH)/bin/hipcc
-HIP_CLANG_PATH ?= $(LLVM_PATH)/bin
+TARGET ?= opaesim
 
-OPTS ?=
+XRT_SYN_DIR ?= $(VORTEX_HOME)/hw/syn/xilinx/xrt
+XRT_DEVICE_INDEX ?= 0
 
 VORTEX_RT_SRC ?= $(ROOT_DIR)/sw/runtime
 VORTEX_RT_LIB ?= $(VORTEX_RT_SRC)
 VORTEX_KN_PATH ?= $(ROOT_DIR)/sw/kernel
+VORTEX_HIP_PATH ?= $(ROOT_DIR)/sw/hip
 
-# FPGA/HW backend selectors — same names + defaults as tests/regression.
-#   opae : TARGET picks the libopae shape (real FPGA vs ASE/opaesim emulators)
-#   xrt  : TARGET picks among Xilinx hw / hw_emu / sw_emu;
-#          FPGA_BIN_DIR points at the built xclbin tree for hw/hw_emu.
-TARGET ?= opaesim
-XRT_SYN_DIR ?= $(VORTEX_HOME)/hw/syn/xilinx/xrt
-XRT_DEVICE_INDEX ?= 0
+KERNEL_LIB := vortex2
+HIP_SPLIT := $(VORTEX_HOME)/sw/hip/scripts/hip_split.py
 
-ifeq ($(TARGET), fpga)
-    OPAE_DRV_PATHS ?= libopae-c.so
-else ifeq ($(TARGET), asesim)
-    OPAE_DRV_PATHS ?= libopae-c-ase.so
-else ifeq ($(TARGET), opaesim)
-    OPAE_DRV_PATHS ?= libopae-c-sim.so
+XCONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN)')
+
+ifneq (,$(filter -DVX_CFG_EXT_C_ENABLE, $(XCONFIGS)))
+	C_EXT := c
+else
+	C_EXT :=
 endif
 
-# Device-side flags POCL re-passes to clang when JIT'ing the SPIR-V
-# coming out of chipStar. Same shape as tests/opencl/common.mk.
+ifeq ($(XLEN),64)
+	VX_CFLAGS += -march=rv64imafd$(C_EXT) -mabi=lp64d
+	STARTUP_ADDR ?= 0x180000000
+else
+	VX_CFLAGS += -march=rv32imaf$(C_EXT) -mabi=ilp32f
+	STARTUP_ADDR ?= 0x80000000
+endif
+
+LLVM_CFLAGS += --target=riscv$(XLEN)-unknown-elf
+LLVM_CFLAGS += --sysroot=$(RISCV_SYSROOT)
+LLVM_CFLAGS += --gcc-toolchain=$(RISCV_TOOLCHAIN_PATH)
+LLVM_CFLAGS += -Xclang -target-feature -Xclang +xvortex
+LLVM_CFLAGS += -Xclang -target-feature -Xclang +zicond
+LLVM_CFLAGS += -mllvm -disable-loop-idiom-all
+LLVM_CFLAGS += -Wno-unused-command-line-argument
+
+VX_CC  = $(LLVM_PATH)/bin/clang $(LLVM_CFLAGS)
+VX_CXX = $(LLVM_PATH)/bin/clang++ $(LLVM_CFLAGS)
+VX_DP  = $(LLVM_PATH)/bin/llvm-objdump
+VX_CP  = $(LLVM_PATH)/bin/llvm-objcopy
+
+VX_CFLAGS += -Wall -Wextra -Wfatal-errors -Werror -Wno-unused-command-line-argument
+VX_CFLAGS += -O3 -mcmodel=medany -fno-rtti -fno-exceptions -nostartfiles -nostdlib -fdata-sections -ffunction-sections
+VX_CFLAGS += -I$(VORTEX_HOME)/sw/kernel/include -I$(VORTEX_HOME)/sw/hip/include
+VX_CFLAGS += -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(SW_COMMON_DIR)
+VX_CFLAGS += -DNDEBUG -D__VORTEX__
+VX_CFLAGS += $(CONFIGS) $(XCONFIGS)
+
 VX_LIBS += -L$(LIBC_PATH)/lib -lm -lc
 VX_LIBS += $(LIBCRT_PATH)/lib/baremetal/libclang_rt.builtins-riscv$(XLEN).a
 
-VX_CFLAGS  += --target=riscv$(XLEN)-unknown-elf
-VX_CFLAGS  += -O3 -mcmodel=medany --sysroot=$(RISCV_SYSROOT) --gcc-toolchain=$(RISCV_TOOLCHAIN_PATH)
-VX_CFLAGS  += -fno-rtti -fno-exceptions -nostartfiles -nostdlib -fdata-sections -ffunction-sections
-VX_CFLAGS  += -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(VORTEX_HOME)/sw/kernel/include
-VX_CFLAGS  += -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN) -DNDEBUG -D__VORTEX__
-VX_CFLAGS  += -Xclang -target-feature -Xclang +xvortex
-VX_CFLAGS  += -Xclang -target-feature -Xclang +zicond
-VX_CFLAGS  += -mllvm -disable-loop-idiom-all
+VX_LDFLAGS += -Wl,-Bstatic,--gc-sections,-T,$(VORTEX_HOME)/sw/kernel/scripts/link$(XLEN).ld,--defsym=STARTUP_ADDR=$(STARTUP_ADDR) $(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a $(VX_LIBS)
 
-ifeq ($(XLEN),64)
-	VX_CFLAGS += -march=rv64imafd -mabi=lp64d
-else
-	VX_CFLAGS += -march=rv32imaf -mabi=ilp32f
-endif
+VX_STARTUP_SRC := $(VORTEX_HOME)/sw/kernel/src/vx_start.S
+VX_KMU_FLAG := -DKMU_ENABLE
+KERNEL_STARTUP := $(VORTEX_HOME)/sw/kernel/scripts/kernel_startup.sh
 
-VX_LDFLAGS += -fuse-ld=lld -Wl,-z,norelro
-VX_LDFLAGS += -Wl,-Bstatic,--gc-sections,-T$(VORTEX_HOME)/sw/kernel/scripts/link$(XLEN).ld,--defsym=STARTUP_ADDR=$(STARTUP_ADDR)
-VX_LDFLAGS += $(VORTEX_KN_PATH)/libvortex2.a $(VX_LIBS)
+CXXFLAGS += -std=c++17 -Wall -Wextra -pedantic -Wfatal-errors -Werror
+CXXFLAGS += -I$(VORTEX_HOME)/sw/hip/include -I$(VORTEX_HOME)/sw/runtime/include
+CXXFLAGS += -I$(ROOT_DIR)/sw -I$(SW_COMMON_DIR)
+CXXFLAGS += $(CONFIGS) $(XCONFIGS)
 
-VX_BINTOOL += OBJCOPY=$(LLVM_PATH)/bin/llvm-objcopy $(VORTEX_HOME)/sw/kernel/scripts/vxbin.py
-
-# chipStar emits -cl-std=CL3.0; Vortex reports CL 1.2. POCL would refuse
-# with CL_BUILD_PROGRAM_FAILURE without IGNORE_CL_STD. Safe for SPIR-V
-# input (kernels are pre-compiled, OpenCL C version doesn't apply).
-POCL_CC_FLAGS += POCL_IGNORE_CL_STD=1
-
-# chipStar links against the system OpenCL ICD loader (libOpenCL.so.1).
-# PoCL is built ICD-only and ships a vendor .icd, so the loader discovers
-# the Vortex platform directly via OCL_ICD_VENDORS -- no LD_PRELOAD shim is
-# needed (this replaces the old redirect to POCL's standalone libOpenCL.so).
-# OCL_ICD_LIB_DIR pins the ocl-icd loader ahead of any other vendor loader
-# present on the host (e.g. CUDA or Xilinx XRT).
-OCL_ICD_VENDORS ?= $(POCL_PATH)/etc/OpenCL/vendors
-OCL_ICD_LIB_DIR ?= /usr/lib/x86_64-linux-gnu
-HIP_OCL_ENV = OCL_ICD_VENDORS=$(OCL_ICD_VENDORS)
-POCL_CC_FLAGS += POCL_VORTEX_XLEN=$(XLEN) LLVM_PREFIX=$(LLVM_PATH)
-# The prebuilt libpocl bakes the build machine's llvm-spirv path into its
-# SPIR-V ingestion; on any other host that exec fails and every HIP program
-# build aborts with an empty log. Point pocl's path override at the
-# llvm-vortex copy so the JIT works on relocated installs.
-POCL_CC_FLAGS += POCL_PATH_LLVM_SPIRV=$(LLVM_PATH)/bin/llvm-spirv
-POCL_CC_FLAGS += POCL_VORTEX_BINTOOL="$(VX_BINTOOL)"
-POCL_CC_FLAGS += POCL_VORTEX_CFLAGS="$(VX_CFLAGS)"
-POCL_CC_FLAGS += POCL_VORTEX_LDFLAGS="$(VX_LDFLAGS)"
-
-HIPCC_FLAGS += -std=c++17
-HIPCC_FLAGS += $(CONFIGS)
-# The embedded .hipInfo OFFLOAD_TRIPLE selects the primary SPIR-V pointer
-# width. hipcc rewrites it to match XLEN so the emitted SPIR-V is
-# acceptable to POCL Vortex (POCL refuses Physical32 on rv64 and vice-versa).
-HIPCC_FLAGS += --offload-pointer-width=$(XLEN)
-
-# Stock clang on Ubuntu 22.04 auto-selects the highest-numbered gcc
-# (currently 12), but the default Ubuntu package set only ships the
-# libstdc++ headers (cstddef, etc.) under gcc-11. Force the gcc-11 dir
-# when its headers are present.
-ifneq (,$(wildcard /usr/include/c++/11/cstddef))
-HIPCC_FLAGS += --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/11
-endif
-
-# Point hipcc's HIP install root at the (possibly relocated) chipStar.
-# With HIPCC-patches/0002, hipcc self-locates and rewrites the baked
-# build-time prefix in its embedded offload flags to wherever it actually
-# lives, so --hip-path is belt-and-suspenders (and keeps the host link
-# pointed at the relocated libCHIP.so via the -L below).
-HIPCC_FLAGS += --hip-path=$(CHIPSTAR_PATH)
-HIPCC_FLAGS += -L$(CHIPSTAR_PATH)/lib -Wl,-rpath,$(CHIPSTAR_PATH)/lib
-
-# libOpenCL.so (POCL with Vortex device driver linked in) needs
-# libvortex.so to resolve at link time. Pass -rpath-link to the linker
-# so it can chase the transitive dep without us linking vortex directly.
-HIPCC_FLAGS += -Wl,-rpath-link,$(VORTEX_RT_LIB)
-HIPCC_FLAGS += -Wl,-rpath-link,$(POCL_PATH)/lib
-HIPCC_FLAGS += -Wl,-rpath-link,$(LLVM_PATH)/lib
+LDFLAGS += -L$(VORTEX_HIP_PATH) -lhip_vortex -L$(VORTEX_RT_LIB) -lvortex
+LDFLAGS += -Wl,-rpath,$(VORTEX_HIP_PATH) -Wl,-rpath,$(VORTEX_RT_LIB)
 
 ifdef DEBUG
-	HIPCC_FLAGS   += -g -O0
-	POCL_CC_FLAGS += POCL_DEBUG=all
+	CXXFLAGS += -g -O0
+	VX_CFLAGS += -g -O0
 else
-	HIPCC_FLAGS   += -O2
+	CXXFLAGS += -O2 -DNDEBUG
 endif
 
-STARTUP_ADDR ?= 0x80000000
+ifeq ($(TARGET), fpga)
+	OPAE_DRV_PATHS ?= libopae-c.so
+else ifeq ($(TARGET), asesim)
+	OPAE_DRV_PATHS ?= libopae-c-ase.so
+else ifeq ($(TARGET), opaesim)
+	OPAE_DRV_PATHS ?= libopae-c-sim.so
+endif
 
-all: $(PROJECT)
+CONFIG_STAMP = config.stamp
 
-RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(DEBUG),DEBUG=$(DEBUG)) $(if $(PERF),PERF=$(PERF))
+# Project Makefiles declare `common.h:` before including this file, which
+# would otherwise become the default goal and skip the real build.
+.DEFAULT_GOAL := all
 
-$(VORTEX_KN_PATH)/libvortex2.a:
+all: $(PROJECT) kernel.vxbin kernel.dump
+
+$(CONFIG_STAMP): FORCE
+	@TMP=$@.tmp.$$$$ ; \
+	 printf '%s\n' '$(VX_CFLAGS)' '$(CXXFLAGS)' '$(LDFLAGS)' > $$TMP ; \
+	 if ! cmp -s $$TMP $@ 2>/dev/null; then \
+	   mv -f $$TMP $@ ; \
+	 else \
+	   rm -f $$TMP ; \
+	 fi
+FORCE:
+
+kernel.device.cpp main.host.cpp: $(SRCS) common.h $(HIP_SPLIT)
+	python3 $(HIP_SPLIT) $(SRCS) --device kernel.device.cpp --host main.host.cpp
+
+kernel.dump: kernel.elf
+	$(VX_DP) -D $< > $@
+
+kernel.vxbin: kernel.elf
+	OBJCOPY=$(VX_CP) $(VORTEX_HOME)/sw/kernel/scripts/vxbin.py $< $@
+
+$(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a:
 	$(MAKE) -C $(VORTEX_KN_PATH)
 
 $(VORTEX_RT_LIB)/libvortex.so:
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/stub DESTDIR=$(VORTEX_RT_LIB)
 
-# chipStar's hipcc handles host+device in one invocation, producing a
-# host ELF that embeds the SPIR-V module. The build dispatches to
-# llvm-spirv (translator) which needs LD_LIBRARY_PATH to find LLVM .so
-# at build time -- POCL_CC_FLAGS env is only used at run time.
-$(PROJECT): $(SRCS) common.h $(VORTEX_KN_PATH)/libvortex2.a $(VORTEX_RT_LIB)/libvortex.so
-	HIP_CLANG_PATH=$(HIP_CLANG_PATH) LD_LIBRARY_PATH=$(LLVM_PATH)/lib:$(LD_LIBRARY_PATH) $(HIPCC) $(HIPCC_FLAGS) -I. $< -o $@
+$(VORTEX_HIP_PATH)/libhip_vortex.so: $(VORTEX_RT_LIB)/libvortex.so
+	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_HIP_PATH) DESTDIR=$(VORTEX_HIP_PATH) VORTEX_RT_LIB=$(VORTEX_RT_LIB)
 
-run-simx: $(PROJECT)
+RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(DEBUG),DEBUG=$(DEBUG)) $(if $(PERF),PERF=$(PERF)) $(if $(SCOPE),SCOPE=$(SCOPE)) $(if $(SAIF),SAIF=$(SAIF))
+
+vx_start.o: kernel.device.cpp $(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a $(CONFIG_STAMP)
+	$(VX_CXX) $(VX_CFLAGS) -c kernel.device.cpp -o kernel.device.o
+	$(VX_CXX) $(VX_CFLAGS) -DNEED_GP -DNEED_TLS -DNEED_INITFINI $(VX_KMU_FLAG) -c $(VX_STARTUP_SRC) -o $@
+	$(VX_CXX) $(VX_CFLAGS) $@ kernel.device.o $(VX_LDFLAGS) -o $@.elf
+	$(VX_CXX) $(VX_CFLAGS) $$($(KERNEL_STARTUP) $(VX_DP) $@.elf) $(VX_KMU_FLAG) -c $(VX_STARTUP_SRC) -o $@ && rm -f $@.elf
+
+kernel.elf: vx_start.o kernel.device.cpp $(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a $(CONFIG_STAMP)
+	$(VX_CXX) $(VX_CFLAGS) vx_start.o kernel.device.o $(VX_LDFLAGS) -o $@
+
+$(PROJECT): main.host.cpp $(VORTEX_HIP_PATH)/libhip_vortex.so $(VORTEX_RT_LIB)/libvortex.so $(CONFIG_STAMP)
+	$(CXX) $(CXXFLAGS) main.host.cpp $(LDFLAGS) -o $@
+
+run-simx: $(PROJECT) kernel.vxbin
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/simx DESTDIR=$(VORTEX_RT_LIB)
-	$(HIP_OCL_ENV) LD_LIBRARY_PATH=$(OCL_ICD_LIB_DIR):$(CHIPSTAR_PATH)/lib:$(POCL_PATH)/lib:$(VORTEX_RT_LIB):$(LLVM_PATH)/lib:$(LD_LIBRARY_PATH) $(POCL_CC_FLAGS) VORTEX_DRIVER=simx ./$(PROJECT) $(OPTS)
+	LD_LIBRARY_PATH=$(VORTEX_HIP_PATH):$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=simx VX_HIP_VXBIN=kernel.vxbin ./$(PROJECT) $(OPTS)
 
-run-rtlsim: $(PROJECT)
+run-rtlsim: $(PROJECT) kernel.vxbin
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/rtlsim DESTDIR=$(VORTEX_RT_LIB)
-	$(HIP_OCL_ENV) LD_LIBRARY_PATH=$(OCL_ICD_LIB_DIR):$(CHIPSTAR_PATH)/lib:$(POCL_PATH)/lib:$(VORTEX_RT_LIB):$(LLVM_PATH)/lib:$(LD_LIBRARY_PATH) $(POCL_CC_FLAGS) VORTEX_DRIVER=rtlsim ./$(PROJECT) $(OPTS)
+	LD_LIBRARY_PATH=$(VORTEX_HIP_PATH):$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=rtlsim VX_HIP_VXBIN=kernel.vxbin ./$(PROJECT) $(OPTS)
 
-run-opae: $(PROJECT)
+run-opae: $(PROJECT) kernel.vxbin
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/opae DESTDIR=$(VORTEX_RT_LIB)
-	$(HIP_OCL_ENV) SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json OPAE_DRV_PATHS=$(OPAE_DRV_PATHS) LD_LIBRARY_PATH=$(OCL_ICD_LIB_DIR):$(CHIPSTAR_PATH)/lib:$(POCL_PATH)/lib:$(VORTEX_RT_LIB):$(LLVM_PATH)/lib:$(LD_LIBRARY_PATH) $(POCL_CC_FLAGS) VORTEX_DRIVER=opae ./$(PROJECT) $(OPTS)
+	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json OPAE_DRV_PATHS=$(OPAE_DRV_PATHS) LD_LIBRARY_PATH=$(VORTEX_HIP_PATH):$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=opae VX_HIP_VXBIN=kernel.vxbin ./$(PROJECT) $(OPTS)
 
-run-xrt: $(PROJECT)
+run-xrt: $(PROJECT) kernel.vxbin
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/xrt DESTDIR=$(VORTEX_RT_LIB)
 ifeq ($(TARGET), hw)
-	$(HIP_OCL_ENV) SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json XRT_INI_PATH=$(VORTEX_RT_SRC)/xrt/xrt.ini EMCONFIG_PATH=$(FPGA_BIN_DIR) XRT_DEVICE_INDEX=$(XRT_DEVICE_INDEX) XRT_XCLBIN_PATH=$(FPGA_BIN_DIR)/vortex_afu.xclbin LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(CHIPSTAR_PATH)/lib:$(POCL_PATH)/lib:$(VORTEX_RT_LIB):$(LLVM_PATH)/lib:$(LD_LIBRARY_PATH) $(POCL_CC_FLAGS) VORTEX_DRIVER=xrt ./$(PROJECT) $(OPTS)
+	SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json XRT_INI_PATH=$(VORTEX_RT_SRC)/xrt/xrt.ini EMCONFIG_PATH=$(FPGA_BIN_DIR) XRT_DEVICE_INDEX=$(XRT_DEVICE_INDEX) XRT_XCLBIN_PATH=$(FPGA_BIN_DIR)/vortex_afu.xclbin LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(VORTEX_HIP_PATH):$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=xrt VX_HIP_VXBIN=kernel.vxbin ./$(PROJECT) $(OPTS)
 else ifeq ($(TARGET), hw_emu)
-	$(HIP_OCL_ENV) SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json XCL_EMULATION_MODE=$(TARGET) XRT_INI_PATH=$(VORTEX_RT_SRC)/xrt/xrt.ini EMCONFIG_PATH=$(FPGA_BIN_DIR) XRT_DEVICE_INDEX=$(XRT_DEVICE_INDEX) XRT_XCLBIN_PATH=$(FPGA_BIN_DIR)/vortex_afu.xclbin LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(CHIPSTAR_PATH)/lib:$(POCL_PATH)/lib:$(VORTEX_RT_LIB):$(LLVM_PATH)/lib:$(LD_LIBRARY_PATH) $(POCL_CC_FLAGS) VORTEX_DRIVER=xrt ./$(PROJECT) $(OPTS)
+	SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json XCL_EMULATION_MODE=$(TARGET) XRT_INI_PATH=$(VORTEX_RT_SRC)/xrt/xrt.ini EMCONFIG_PATH=$(FPGA_BIN_DIR) XRT_DEVICE_INDEX=$(XRT_DEVICE_INDEX) XRT_XCLBIN_PATH=$(FPGA_BIN_DIR)/vortex_afu.xclbin LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(VORTEX_HIP_PATH):$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=xrt VX_HIP_VXBIN=kernel.vxbin ./$(PROJECT) $(OPTS)
 else
-	$(HIP_OCL_ENV) SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(CHIPSTAR_PATH)/lib:$(POCL_PATH)/lib:$(VORTEX_RT_LIB):$(LLVM_PATH)/lib:$(LD_LIBRARY_PATH) $(POCL_CC_FLAGS) VORTEX_DRIVER=xrt ./$(PROJECT) $(OPTS)
+	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(VORTEX_HIP_PATH):$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=xrt VX_HIP_VXBIN=kernel.vxbin ./$(PROJECT) $(OPTS)
 endif
 
 clean:
-	rm -f $(PROJECT) *.o *.vxbin *.dump *.ll *.log *.spv common.h
+	rm -f $(PROJECT) *.o *.elf *.vxbin *.dump *.log common.h main.host.cpp kernel.device.cpp kernel.device.o vx_start.o $(CONFIG_STAMP)
 
-.PHONY: all run-simx run-rtlsim run-opae run-xrt clean
+.PHONY: all run-simx run-rtlsim run-opae run-xrt clean FORCE
