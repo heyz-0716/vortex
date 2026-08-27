@@ -6,13 +6,11 @@ working path is **chipStar → SPIR-V → POCL → Vortex**, with both 64-bit
 (CI install scripts + the HIP test suite) and the external toolchain it
 orchestrates.
 
-> **Note on a separate, unbuilt direction.** A bespoke HIP toolchain
-> (a `HIPVortex` Clang driver, a native `libhip_vortex` runtime on
-> `vortex2.h`, and an out-of-tree `vortex_mlir` dialect) was proposed but
-> is **not implemented**; its proposal `hip_support_proposal.md` is
-> **retained** in `docs/proposals/`. Its key motivation that the chipStar
-> path cannot satisfy — exposing Vortex-specific intrinsics (WMMA/WGMMA/
-> TMA) through HIP headers — is preserved in §5.
+> **Note on a separate native path.** A split-compile `libhip_vortex`
+> MVP (HIP host API → `vortex2.h`, device kernels as `.vxbin`, including
+> HIP→TCU WMMA) is in-tree under `sw/hip/` and `tests/hip_native/`. See
+> [`hip_native_qwen_tcu_proposal.md`](../proposals/hip_native_qwen_tcu_proposal.md).
+> A full Clang `HIPVortex` fatbin toolchain is still unimplemented.
 
 ---
 
@@ -89,17 +87,20 @@ smoke is "mixed" (~36% passing, catalogued in the fork's
 
 ## 5. Proposed but not yet implemented
 
-1. **Hardware-extension exposure via HIP** (`hip_support_proposal` Phase 4
-   — the strongest reason that proposal is retained): `nvcuda::wmma`-style
-   HIP headers exposing Vortex WMMA/WGMMA/TMA/async-barrier intrinsics.
-   The chipStar/SPIR-V path structurally cannot reach Vortex-specific
-   intrinsics.
+1. **Hardware-extension exposure via HIP** (`hip_support_proposal` Phase 4):
+   WMMA is exposed as `hip::wmma::wmma_context` in
+   [`sw/hip/include/hip/vortex_tcu.h`](../../sw/hip/include/hip/vortex_tcu.h)
+   (see the native MVP). Remaining: `nvcuda::wmma`-shaped wrappers,
+   WGMMA SS/RS, TMA, async-barrier. The chipStar/SPIR-V path still
+   cannot reach any of these.
 2. **MLIR research middleware** (`hip_support_proposal`): an out-of-tree
    `vortex_mlir` dialect, `vortex-opt`, and GPUToVortex/VortexToLLVM
    lowerings — zero code exists.
 3. **Native `libhip_vortex` runtime** (`hip_support_proposal` Phase 1):
-   direct `hipMalloc → vx_mem_alloc` on the Vortex runtime, removing the
-   POCL JIT layer — only a stub exists externally.
+   a split-compile MVP now lives in-tree (`sw/hip/`, `tests/hip_native/`) —
+   see [`hip_native_qwen_tcu_proposal.md`](../proposals/hip_native_qwen_tcu_proposal.md).
+   It covers the Qwen-op HIP subset plus HIP→TCU WMMA. The Clang
+   `HIPVortex` offload toolchain and fatbin path are still unimplemented.
 4. **chipStar conformance long-tail** (rv32): subgroups, FP64 atomics,
    image support, and `sizeof(size_t)==8` device assumptions — catalogued,
    not fixed. POD-arg width drift (host `size_t`=8 vs device=4 on rv32) is

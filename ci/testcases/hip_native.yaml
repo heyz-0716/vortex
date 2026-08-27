@@ -1,0 +1,81 @@
+# Native HIP (libhip_vortex) — Qwen-op subset + TCU GEMM.
+# Split-compile path: HIP host API + Vortex .vxbin kernels. Not chipStar.
+category: hip_native
+defaults:
+  xlen:
+  - 32
+  - 64
+  tier: smoke
+  touches: [sw/hip, tests/hip_native]
+tests:
+- id: vecadd-1
+  via: blackbox
+  drivers:
+  - simx
+  app: hip_vecadd
+- id: vecadd-2
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: hip_vecadd
+- id: vecadd-3
+  via: blackbox
+  drivers:
+  - xrt
+  app: hip_vecadd
+- id: rmsnorm-1
+  via: blackbox
+  drivers:
+  - simx
+  app: hip_rmsnorm
+- id: rmsnorm-2
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: hip_rmsnorm
+- id: silu-1
+  via: blackbox
+  drivers:
+  - simx
+  app: hip_silu
+- id: silu-2
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: hip_silu
+- id: softmax-1
+  via: blackbox
+  drivers:
+  - simx
+  app: hip_softmax
+- id: softmax-2
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: hip_softmax
+- id: rope-1
+  via: blackbox
+  drivers:
+  - simx
+  app: hip_rope
+- id: rope-2
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: hip_rope
+- id: gemm_tcu-1
+  via: blackbox
+  drivers:
+  - simx
+  app: hip_gemm_tcu
+  configs: -DVX_CFG_EXT_TCU_ENABLE
+  args: -m16 -n16 -k16
+  touches: [sw/hip, tests/hip_native, hw/rtl/tcu, sim/simx/tcu, sw/kernel/include/vx_tensor.h]
+- id: gemm_tcu-2
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: hip_gemm_tcu
+  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_DPI
+  args: -m16 -n16 -k16
+  touches: [sw/hip, tests/hip_native, hw/rtl/tcu, sim/simx/tcu, sw/kernel/include/vx_tensor.h]
